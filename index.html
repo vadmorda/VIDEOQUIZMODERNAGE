@@ -1,0 +1,606 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>Interactive Video Quiz</title>
+<style>
+body{
+  margin:0;
+  font-family:Inter,system-ui,Arial;
+  background:linear-gradient(135deg,#0f172a,#1e293b);
+  color:#e2e8f0;
+  display:flex;
+  justify-content:center;
+  align-items:center;
+  min-height:100vh;
+}
+.app{
+  width:100%;
+  max-width:900px;
+  background:#0b1220;
+  border-radius:20px;
+  padding:20px;
+  box-shadow:0 20px 60px rgba(0,0,0,.45);
+}
+.video-wrap{
+  position:relative;
+  border-radius:16px;
+  overflow:hidden;
+}
+video{
+  width:100%;
+  display:block;
+  border-radius:16px;
+}
+.question-box{
+  position:absolute;
+  bottom:20px;
+  left:50%;
+  transform:translateX(-50%);
+  width:90%;
+  background:rgba(15,23,42,.95);
+  border:1px solid #334155;
+  border-radius:14px;
+  padding:16px;
+  display:none;
+  animation:fade .4s ease;
+}
+@keyframes fade{from{opacity:0;transform:translate(-50%,20px)}to{opacity:1;transform:translate(-50%,0)}}
+.question-box h3{margin:0 0 10px;font-size:18px}
+.answers{display:grid;gap:8px}
+.answers button{
+  background:#1e293b;
+  border:1px solid #475569;
+  color:#e2e8f0;
+  padding:10px;
+  border-radius:10px;
+  cursor:pointer;
+  transition:.2s;
+}
+.answers button:hover{background:#334155}
+input.short{
+  width:100%;
+  padding:10px;
+  border-radius:10px;
+  border:1px solid #475569;
+  background:#020617;
+  color:white;
+}
+.submit-btn{
+  margin-top:10px;
+  background:#22c55e;
+  border:none;
+  padding:10px 14px;
+  border-radius:10px;
+  font-weight:700;
+  cursor:pointer;
+}
+.score{
+  margin-top:15px;
+  padding:15px;
+  background:#020617;
+  border-radius:14px;
+  border:1px solid #334155;
+  display:none;
+}
+.correct{color:#22c55e}
+.wrong{color:#ef4444}
+</style>
+<style>
+/* Part 3 additions */
+.controls{display:flex;gap:10px;flex-wrap:wrap;margin-top:14px}
+.ctrl-btn{background:#111827;border:1px solid #334155;color:#e2e8f0;padding:10px 12px;border-radius:12px;font-weight:800;cursor:pointer;transition:.2s}
+.ctrl-btn:hover{filter:brightness(1.08)}
+.ctrl-btn.primary{background:#2563eb;border-color:#2563eb}
+.ctrl-btn.purple{background:#7c3aed;border-color:#7c3aed}
+.ctrl-btn.green{background:#16a34a;border-color:#16a34a}
+.ctrl-btn.gray{background:#334155;border-color:#475569}
+
+.timelinebar{margin-top:12px;background:#020617;border:1px solid #334155;border-radius:999px;height:12px;position:relative;overflow:hidden;cursor:pointer}
+.timelinebar .progress{height:100%;width:0%;background:#22c55e}
+.timelinebar .marker{position:absolute;top:50%;transform:translate(-50%,-50%);width:10px;height:10px;border-radius:999px;background:#60a5fa;border:2px solid rgba(2,6,23,.95)}
+.timelinebar .marker.answered{background:#22c55e}
+.timelinebar .marker.locked{background:#ef4444}
+
+.small-note{margin-top:10px;color:#94a3b8;font-size:12px;line-height:1.4}
+.review-item{margin-top:12px;padding:12px;border-radius:12px;border:1px solid #334155;background:#0b1220}
+.review-top{display:flex;justify-content:space-between;gap:10px;flex-wrap:wrap}
+.review-q{font-weight:800}
+.review-meta{margin-top:6px;color:#94a3b8;font-size:12px}
+.review-line{margin-top:8px;color:#cbd5e1}
+</style>
+</head>
+<body>
+<div class="app">
+
+<div class="video-wrap">
+<video id="video" controls>
+  <source src="YOUR_VIDEO_LINK_HERE.mp4" type="video/mp4">
+</video>
+
+<div class="question-box" id="qbox">
+  <h3 id="qtext"></h3>
+  <div class="answers" id="answers"></div>
+</div>
+</div>
+
+<div class="timelinebar" id="timeline" aria-label="Quiz timeline">
+  <div class="progress" id="progress"></div>
+</div>
+
+<div class="controls">
+  <button class="ctrl-btn primary" id="restartBtn" type="button">Restart quiz</button>
+  <button class="ctrl-btn purple" id="replayBtn" type="button">Replay video</button>
+  <button class="ctrl-btn green" id="exportBtn" type="button">Export results (CSV)</button>
+  <button class="ctrl-btn gray" id="loadBtn" type="button">Reload questions.json</button>
+</div>
+
+<p class="small-note">
+  Tip: you can host a <b>questions.json</b> next to this HTML on GitHub Pages. Click “Reload questions.json” to load it.
+</p>
+
+<div class="score" id="scoreBox"></div>
+
+</div>
+
+<script>
+const video = document.getElementById('video')
+const qbox = document.getElementById('qbox')
+const qtext = document.getElementById('qtext')
+const answersDiv = document.getElementById('answers')
+const scoreBox = document.getElementById('scoreBox')
+
+const timeline = document.getElementById('timeline')
+const progress = document.getElementById('progress')
+
+const restartBtn = document.getElementById('restartBtn')
+const replayBtn = document.getElementById('replayBtn')
+const exportBtn = document.getElementById('exportBtn')
+const loadBtn = document.getElementById('loadBtn')
+
+// -----------------------------
+// SETTINGS
+// -----------------------------
+// If true, users cannot skip ahead past the next unanswered question.
+const BLOCK_SKIPPING_AHEAD = true
+
+// If true, the quiz will still show a score even if the video ends early.
+const SHOW_SCORE_ON_END = true
+
+// -----------------------------
+// DATA (fallback)
+// -----------------------------
+let questions = [
+  {
+    time: 40,
+    type: 'mc',
+    q: "What term does historian Jack Goldstone use for 'Early Modern Europe'?",
+    options: ['Perfect term', 'Wholly meaningless term', 'Scientific label'],
+    correct: 1
+  },
+  {
+    time: 67,
+    type: 'short',
+    q: 'Early Modern Europe is roughly dated between the late 15th century and the late ____ century.',
+    answer: ['18th', '18', 'eighteenth']
+  },
+  {
+    time: 140,
+    type: 'mc',
+    q: 'Who invented the European movable-type printing press?',
+    options: ['Newton', 'Gutenberg', 'Galileo'],
+    correct: 1
+  },
+  {
+    time: 149,
+    type: 'short',
+    q: 'What invention made written works accessible to more people?',
+    answer: ['printing press', 'press', 'movable type', 'movable type printing']
+  },
+  {
+    time: 218,
+    type: 'mc',
+    q: 'What event is usually seen as starting the Reformation?',
+    options: ['French Revolution', '95 Theses', 'Industrial Revolution'],
+    correct: 1
+  },
+  {
+    time: 240,
+    type: 'short',
+    q: 'What practice did Martin Luther criticize in particular? (one word)',
+    answer: ['indulgences', 'indulgence']
+  },
+  {
+    time: 308,
+    type: 'mc',
+    q: "Which war lasted from 1618 to 1648?",
+    options: ["Hundred Years War", "Thirty Years' War", "Seven Years War"],
+    correct: 1
+  },
+  {
+    time: 476,
+    type: 'mc',
+    q: "Which peace treaty ended the Thirty Years' War?",
+    options: ['Treaty of Versailles', 'Peace of Westphalia', 'Peace of Paris'],
+    correct: 1
+  },
+  {
+    time: 540,
+    type: 'mc',
+    q: 'Which Age is associated with exploration and global expansion?',
+    options: ['Age of Discovery', 'Bronze Age', 'Iron Age'],
+    correct: 0
+  },
+  {
+    time: 602,
+    type: 'short',
+    q: 'Name one Catholic order mentioned that sought converts internationally.',
+    answer: ['jesuits', 'jesuit']
+  },
+  {
+    time: 623,
+    type: 'short',
+    q: "Which thinker wrote 'The Social Contract'? (one word)",
+    answer: ['rousseau', 'jean jacques rousseau', 'jean-jacques rousseau']
+  }
+]
+
+// -----------------------------
+// STATE
+// -----------------------------
+let score = 0
+let currentIndex = -1
+const responses = []
+let lastSeekTime = 0
+
+// -----------------------------
+// HELPERS
+// -----------------------------
+function normalize(text){
+  const raw = (text || '').trim().toLowerCase()
+  if(!raw) return ''
+  const allowed = 'abcdefghijklmnopqrstuvwxyz0123456789 -'
+  let out = ''
+  for(let i=0;i<raw.length;i++){
+    const ch = raw[i]
+    out += allowed.includes(ch) ? ch : ' '
+  }
+  while(out.includes('  ')) out = out.split('  ').join(' ')
+  return out.trim()
+}
+
+function isAnswered(i){
+  return responses.some(r => r.index === i)
+}
+
+function fmtTime(seconds){
+  const s = Math.max(0, Math.floor(seconds || 0))
+  const m = Math.floor(s / 60)
+  const sec = s % 60
+  return String(m) + ':' + String(sec).padStart(2,'0')
+}
+
+function escapeHtml(str){
+  return String(str)
+    .split('&').join('&amp;')
+    .split('<').join('&lt;')
+    .split('>').join('&gt;')
+    .split('"').join('&quot;')
+    .split("'").join('&#039;')
+}
+
+function nextUnansweredIndex(){
+  for(let i=0;i<questions.length;i++){
+    if(!isAnswered(i)) return i
+  }
+  return -1
+}
+
+function updateTimeline(){
+  if(!video.duration) return
+  const pct = (video.currentTime / video.duration) * 100
+  progress.style.width = pct + '%'
+}
+
+function rebuildMarkers(){
+  // remove old markers
+  const olds = Array.from(timeline.querySelectorAll('.marker'))
+  olds.forEach(n => n.remove())
+
+  if(!video.duration) return
+
+  questions.forEach((q, i) => {
+    const m = document.createElement('div')
+    m.className = 'marker'
+    const leftPct = (q.time / video.duration) * 100
+    m.style.left = leftPct + '%'
+
+    if(isAnswered(i)) m.classList.add('answered')
+
+    const nxt = nextUnansweredIndex()
+    if(nxt === i) m.classList.add('locked')
+
+    m.title = 'Q' + (i+1) + ' at ' + fmtTime(q.time)
+
+    m.addEventListener('click', (e) => {
+      e.stopPropagation()
+      // allow seeking, but still enforce anti-skip in seeking handler
+      video.currentTime = q.time
+    })
+
+    timeline.appendChild(m)
+  })
+}
+
+function recordResponse(index, q, given, correct, isCorrect){
+  if(isAnswered(index)) return
+  responses.push({
+    index,
+    time: q.time,
+    type: q.type,
+    question: q.q,
+    given,
+    correct,
+    isCorrect
+  })
+  if(isCorrect) score++
+}
+
+function showQuestion(q, idx){
+  qbox.style.display = 'block'
+  qtext.textContent = q.q
+  answersDiv.innerHTML = ''
+
+  if(q.type === 'mc'){
+    q.options.forEach((opt, i) => {
+      const btn = document.createElement('button')
+      btn.textContent = opt
+      btn.onclick = () => {
+        const correctText = q.options[q.correct]
+        const ok = (i === q.correct)
+        recordResponse(idx, q, opt, correctText, ok)
+        closeQuestion()
+      }
+      answersDiv.appendChild(btn)
+    })
+  }
+
+  if(q.type === 'short'){
+    const input = document.createElement('input')
+    input.className = 'short'
+    input.placeholder = 'Type 1–2 words…'
+    input.autocomplete = 'off'
+    input.spellcheck = false
+    answersDiv.appendChild(input)
+
+    const btn = document.createElement('button')
+    btn.textContent = 'Submit'
+    btn.className = 'submit-btn'
+    btn.onclick = () => {
+      const givenRaw = input.value
+      const given = normalize(givenRaw)
+      const accepted = (q.answer || []).map(normalize)
+      const ok = accepted.includes(given)
+      const correctShown = (q.answer && q.answer.length) ? q.answer[0] : ''
+      recordResponse(idx, q, givenRaw, correctShown, ok)
+      closeQuestion()
+    }
+    answersDiv.appendChild(btn)
+
+    input.addEventListener('keydown', (e) => {
+      if(e.key === 'Enter') btn.click()
+    })
+
+    setTimeout(() => input.focus(), 0)
+  }
+}
+
+function closeQuestion(){
+  qbox.style.display = 'none'
+  rebuildMarkers()
+
+  const nxt = nextUnansweredIndex()
+  if(nxt === -1){
+    finishQuiz()
+    return
+  }
+
+  // resume
+  if(!video.ended) video.play()
+}
+
+function finishQuiz(){
+  if(scoreBox.style.display === 'block') return
+
+  scoreBox.style.display = 'block'
+
+  // Build review
+  const byIndex = new Map(responses.map(r => [r.index, r]))
+
+  let review = ''
+  for(let i=0;i<questions.length;i++){
+    const q = questions[i]
+    const r = byIndex.get(i)
+
+    const correct = r ? r.correct : (q.type === 'mc' ? q.options[q.correct] : ((q.answer && q.answer[0]) || ''))
+    const given = r ? r.given : '(no answer)'
+    const ok = r ? r.isCorrect : false
+
+    review += (
+      '<div class="review-item">' +
+        '<div class="review-top">' +
+          '<div class="review-q">' + (i+1) + '. ' + escapeHtml(q.q) + '</div>' +
+          '<div class="' + (ok ? 'correct' : 'wrong') + '" style="font-weight:800">' + (ok ? 'Correct' : 'Wrong') + '</div>' +
+        '</div>' +
+        '<div class="review-meta">Time: ' + fmtTime(q.time) + ' · Type: ' + (q.type === 'mc' ? 'MC' : 'Short') + '</div>' +
+        '<div class="review-line"><b>Your answer:</b> ' + escapeHtml(given) + '</div>' +
+        '<div class="review-line"><b>Correct answer:</b> ' + escapeHtml(correct) + '</div>' +
+      '</div>'
+    )
+  }
+
+  scoreBox.innerHTML =
+    '<h2 style="margin:0 0 8px;">Final Score: ' + score + ' / ' + questions.length + '</h2>' +
+    '<p style="margin:0;color:#94a3b8;">Review below: correct, wrong, and the right answers.</p>' +
+    review
+}
+
+function resetQuiz(){
+  score = 0
+  currentIndex = -1
+  responses.length = 0
+  scoreBox.style.display = 'none'
+  scoreBox.innerHTML = ''
+  qbox.style.display = 'none'
+  rebuildMarkers()
+}
+
+// -----------------------------
+// EVENTS
+// -----------------------------
+video.addEventListener('loadedmetadata', () => {
+  rebuildMarkers()
+  updateTimeline()
+})
+
+video.addEventListener('timeupdate', () => {
+  updateTimeline()
+
+  // Ask next unanswered question at its timestamp
+  const nxt = nextUnansweredIndex()
+  if(nxt === -1) return
+
+  const q = questions[nxt]
+  // Only trigger if we crossed its time going forward
+  if(video.currentTime >= q.time && nxt !== currentIndex){
+    currentIndex = nxt
+    showQuestion(q, nxt)
+    video.pause()
+  }
+})
+
+video.addEventListener('seeking', () => {
+  // Remember last seek attempt
+  lastSeekTime = video.currentTime
+
+  if(!BLOCK_SKIPPING_AHEAD) return
+
+  const nxt = nextUnansweredIndex()
+  if(nxt === -1) return
+
+  const q = questions[nxt]
+
+  // If user tries to jump beyond the next unanswered question, snap back to it.
+  if(video.currentTime > q.time + 0.25){
+    video.currentTime = q.time
+  }
+})
+
+video.addEventListener('ended', () => {
+  if(SHOW_SCORE_ON_END) finishQuiz()
+})
+
+// Custom timeline: click to seek
+timeline.addEventListener('click', (e) => {
+  if(!video.duration) return
+  const rect = timeline.getBoundingClientRect()
+  const x = Math.min(Math.max(0, e.clientX - rect.left), rect.width)
+  const pct = x / rect.width
+  video.currentTime = pct * video.duration
+})
+
+restartBtn.addEventListener('click', () => {
+  resetQuiz()
+  video.currentTime = 0
+  video.play()
+})
+
+replayBtn.addEventListener('click', () => {
+  video.currentTime = 0
+  video.play()
+})
+
+exportBtn.addEventListener('click', () => {
+  // CSV export
+  const header = ['index','time','type','question','given','correct','isCorrect']
+  const rows = [header.join(',')]
+
+  const sorted = responses.slice().sort((a,b)=>a.index-b.index)
+  sorted.forEach(r => {
+    const row = [
+      r.index + 1,
+      fmtTime(r.time),
+      r.type,
+      r.question,
+      r.given,
+      r.correct,
+      r.isCorrect ? 'true' : 'false'
+    ].map(v => {
+      const s = String(v == null ? '' : v)
+      const safe = '"' + s.split('"').join('""') + '"'
+      return safe
+    })
+    rows.push(row.join(','))
+  })
+
+  const blob = new Blob([rows.join('
+')], {type:'text/csv;charset=utf-8'})
+  const url = URL.createObjectURL(blob)
+  const a = document.createElement('a')
+  a.href = url
+  a.download = 'video-quiz-results.csv'
+  document.body.appendChild(a)
+  a.click()
+  a.remove()
+  URL.revokeObjectURL(url)
+})
+
+async function loadQuestionsJson(){
+  try{
+    const res = await fetch('./questions.json', {cache:'no-store'})
+    if(!res.ok) throw new Error('HTTP ' + res.status)
+    const data = await res.json()
+    if(!Array.isArray(data)) throw new Error('questions.json must be an array')
+
+    // Minimal validation and normalization
+    const cleaned = []
+    data.forEach((q, i) => {
+      if(!q || typeof q !== 'object') return
+      if(typeof q.time !== 'number') return
+      if(q.type !== 'mc' && q.type !== 'short') return
+      if(typeof q.q !== 'string') return
+
+      const item = { time:q.time, type:q.type, q:q.q }
+
+      if(q.type === 'mc'){
+        if(!Array.isArray(q.options) || typeof q.correct !== 'number') return
+        item.options = q.options.map(String)
+        item.correct = q.correct
+      } else {
+        if(!Array.isArray(q.answer)) return
+        item.answer = q.answer.map(String)
+      }
+
+      cleaned.push(item)
+    })
+
+    cleaned.sort((a,b)=>a.time-b.time)
+    if(!cleaned.length) throw new Error('No valid questions found in questions.json')
+
+    questions = cleaned
+    resetQuiz()
+    rebuildMarkers()
+    alert('Loaded questions.json (' + questions.length + ' questions).')
+  }catch(err){
+    alert('Could not load questions.json. Using built-in questions.
+
+' + err.message)
+  }
+}
+
+loadBtn.addEventListener('click', loadQuestionsJson)
+</script>
+
+</body>
+</html>
